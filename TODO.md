@@ -31,6 +31,7 @@ How this works: ask Claude to "add X to the todo list", or edit this file. When 
 
 ## Done
 
+- 2026-12-14: **Import button hidden on the phone (Dani).** Tall pop-ups now fit the part of the screen you can see, so Back and Import stay at the bottom.
 - 2026-11-19: **The #add link can fill in the total, shop and date (Dani).** `#add?total=45.20&shop=Kmart&date=2026-11-19` opens New transaction with those already in, so an iPhone Shortcut that asks once (to name the receipt file) doesn't need them typed again.
 - 2026-11-19: **A link straight to a new transaction (Dani).** https://ynabb.tail8c1464.ts.net/#add opens YNABB on Add transaction, for the iPhone Action button (a Shortcut with one "Open URLs" step) or a Home Screen icon. Receipt there can scan with the iPhone's own scanner (Choose File › ⋯ › Scan Documents).
 - 2026-11-19: **Uncategorised split parts show up (Dani).** A split with a part that has no category now appears under the Uncategorized filter and the "needs a category" count, matching the budget page's count (Kmart $80.75 on 24 Oct had an $8 part with none).
