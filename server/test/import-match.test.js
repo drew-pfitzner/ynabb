@@ -118,3 +118,12 @@ test('an ATM withdrawal at another time is its own withdrawal', () => {
   const out = E.classifyImport('a', [bank('2026-10-16', -10000, 'NABATM CSH 15th14:40GRIFFITH')], [earlier]);
   assert.equal(out[0].status, 'new');
 });
+
+test('a line added while reconciling (from its cut-short copy) does not come in twice', () => {
+  const desc = 'SQ *THE LITTLE COFFEE CART NEWTOWN NSW', short = E.shortDesc(desc), date = '2026-11-21';
+  const row = { date, posted: date, amt: -600, desc };
+  const added = (n) => ({ id: `a${n}`, acct: 'a1', date, posted: date, amt: -600, bank: short, ik: `a1|${date}|-600|${E.descKey(short)}|${n}` });
+  assert.deepEqual(E.classifyImport('a1', [row], [added(1)]).map((r) => [r.status, r.ik]), [['dupe', added(1).ik]]);
+  assert.deepEqual(E.classifyImport('a1', [row, row], [added(1)]).map((r) => r.status), ['dupe', 'new']);
+  assert.deepEqual(E.classifyImport('a1', [row, row], [added(1), added(2)]).map((r) => r.status), ['dupe', 'dupe']);
+});

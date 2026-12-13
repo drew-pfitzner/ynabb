@@ -1668,6 +1668,20 @@
     return recCard() + recDoneCard() + search + `<div class="ck">${sameAsGap()}${where.html}${CHECK_ORDER.map(sec).join('')}</div>` + allTx();
   }
   // from the day-by-day check against the bank file: what's only in YNABB, only at the bank, or a different amount
+  // the entry a "missing" bank line probably is, whatever it's dated (a receipt entered today sits after the bank
+  // file's last day, so the day-by-day check never sees it): the same amount, or the same shop a few days apart
+  function likelyEntry(x, acct, taken) {
+    const bank = { bank: x.desc }, off = (UI.recSkip || {});
+    return D.tx.filter((t) => t.acct === acct && !t.ik && !(t.bank && t.cleared === 'c') && t.cleared !== 'r' && !taken.has(t.id) && !off[`${t.id}|${x.d}|${x.amt}`]
+      && !/^(starting balance|reconciliation adjustment)$/i.test(t.payee || '') && Math.sign(t.amt) === Math.sign(x.amt)
+      && (t.amt === x.amt ? gapDays(t.date, x.d) <= 62 : sameShop(t, bank) && gapDays(t.date, x.d) <= 7 && t.amt / x.amt >= 0.8 && t.amt / x.amt <= 1.25))
+      .sort((a, b) => (b.amt === x.amt ? 1 : 0) - (a.amt === x.amt ? 1 : 0) || (sameShop(b, bank) ? 1 : 0) - (sameShop(a, bank) ? 1 : 0) || gapDays(a.date, x.d) - gapDays(b.date, x.d))[0] || null;
+  }
+  // is the gap explained? Once the simply-new lines are in, it either matches, or what's left is exactly one entry
+  function causeFound(fresh) {
+    const left = recState().diff - fresh.reduce((n, x) => n + (x.d <= recCutoff() ? x.amt : 0), 0);
+    return !left || D.tx.some((t) => t.acct === UI.rec.acct && t.cleared !== 'r' && Math.abs(t.amt) === Math.abs(left));
+  }
   function recWhere(skip) {
     const res = balanceCheck(UI.rec.acct);
     const ids = new Set();
@@ -1678,22 +1692,38 @@
       return `<div class="ck-row${open ? ' open' : ''}"><button class="ck-main" data-action="chk-peek" data-id="${key}" aria-expanded="${open}" title="${open ? 'Show less' : 'Show the details'}"><span class="ck-l1"><span class="ck-p">${esc(name)}</span><span class="ck-a ${amt > 0 ? 'pos' : ''}">${txAmt(amt)}</span></span><span class="ck-c">${esc(dateLabel(date))}</span><span class="ck-d">${esc(what)}</span></button><div class="ck-side">${side}</div>${open ? `<div class="ck-more">${more}</div>` : ''}</div>`;
     };
     const pen = (t) => `<button class="btn sm ck-pen" data-action="chk-open" data-id="${t.id}" aria-label="Edit" title="Edit">${PEN}</button>`;
-    let rows = '', notes = '';
+    let rows = '', notes = '', newRows = '';
+    const taken = new Set(), fresh = [];
     for (const p of res.steps) {
       if (p.before) { notes += `<p class="ck-hint">It was already out by ${esc(money(Math.abs(p.change)))} on ${esc(dateLabel(p.to))}, the first day of the bank files YNABB has. Import a bank file that goes back further.</p>`; continue; }
       (p.ours || []).filter((t) => !skip.has(t.id)).forEach((t) => ids.add(t.id) && (rows += row(`wo:${t.id}`, nameOf(t), t.amt, t.date, 'In YNABB, but not at the bank', pen(t), chkCompare(t))));
       (p.theirs || []).forEach((x, i) => {
         const d = `data-d="${x.d}" data-amt="${x.amt}" data-desc="${esc(x.desc)}"`;
-        rows += row(`wb:${x.d}:${x.amt}:${i}:${x.desc}`, tidyPayee(x.desc), x.amt, x.d, 'At the bank, missing from YNABB',
-          `<button class="btn sm ck-pen" data-action="bc-add" data-open="1" ${d} aria-label="Add it and edit" title="Add it and edit">${PEN}</button><button class="ck-tick" data-action="bc-add" ${d} aria-label="Add it" title="Add it">${ICON.tick}</button>`,
-          `<div class="ck-cr"><span class="ck-cl">Bank</span><span class="ck-cn"><span class="mono">${esc(x.desc)}</span><small>${esc(dateLabel(x.d))}</small></span><b>${esc(money(Math.abs(x.amt)))}</b></div>
-          <div class="ck-btns"><button class="btn sm primary" data-action="bank-match" ${d}>${ICON.search} Find the Match</button><button class="btn sm" data-action="bc-add" ${d}>Add as New</button></div>`);
+        const c = likelyEntry(x, UI.rec.acct, taken);
+        if (c) taken.add(c.id); else fresh.push(x);
+        const what = c ? `Possible match: ${nameOf(c)}, ${dateLabel(c.date)}${c.amt !== x.amt ? `, ${money(Math.abs(c.amt))}` : ''}. Tick to match` : 'Not in YNABB yet. Tick to add it';
+        const yes = c ? `data-action="bank-take" data-t="${c.id}" ${d} aria-label="Match them" title="Match them"` : `data-action="bc-add" ${d} aria-label="Add it" title="Add it"`;
+        const theirs = c ? `<div class="ck-cr"><span class="ck-cl">Yours</span><span class="ck-cn">${esc(nameOf(c))}<small>${esc(dateLabel(c.date))}</small></span><b>${esc(money(Math.abs(c.amt)))}</b></div>` : '';
+        const html = row(`wb:${x.d}:${x.amt}:${i}:${x.desc}`, tidyPayee(x.desc), x.amt, x.d, what,
+          `<button class="btn sm ck-pen" data-action="bc-add" data-open="1" ${d} aria-label="Add it and edit" title="Add it and edit">${PEN}</button><button class="ck-tick" ${yes}>${ICON.tick}</button>`,
+          `${theirs}<div class="ck-cr"><span class="ck-cl">Bank</span><span class="ck-cn"><span class="mono">${esc(x.desc)}</span><small>${esc(dateLabel(x.d))}</small></span><b>${esc(money(Math.abs(x.amt)))}</b></div>
+          <div class="ck-btns">${c ? `<button class="btn sm primary" data-action="bank-take" data-t="${c.id}" ${d}>${ICON.tick} ${c.date !== x.d && c.date <= recCutoff() ? `Match, ${esc(dateLabel(x.d))} (bank)` : 'Match'}</button>${c.date !== x.d && c.date <= recCutoff() ? `<button class="btn sm" data-action="bank-take" data-keep="1" data-t="${c.id}" ${d}>Match, ${esc(dateLabel(c.date))} (yours)</button>` : ''}<button class="btn sm" data-action="bank-not" data-t="${c.id}" ${d}>Not the Same</button>` : ''}<button class="btn sm${c ? '' : ' primary'}" data-action="bank-match" ${d}>${ICON.search} Find the Match</button><button class="btn sm" data-action="bc-add" ${d}>Add as New</button></div>`);
+        if (c) rows += html; else newRows += html;
       });
       (p.differ || []).filter(({ t }) => !skip.has(t.id)).forEach(({ t, r }) => ids.add(t.id) && (rows += row(`wd:${t.id}`, nameOf(t), t.amt, t.date, `The bank says ${signed(r.amt)}`, pen(t), chkCompare(t))));
       if (!p.explained) notes += `<p class="ck-hint">Between ${esc(dateLabel(p.from))} and ${esc(dateLabel(p.to))} it went ${esc(money(Math.abs(p.change)))} out${rows ? ", and these don't explain all of it" : ''}. Something there is probably dated differently to the bank. Compare those days with your statement.</p>`;
     }
-    if (!rows && !notes) return { html: '', ids };
-    return { ids, html: `<section class="ck-sec"><header class="ck-h"><b>Where It's Out</b></header>${notes}${rows ? `<div class="ck-list">${rows}</div>` : ''}</section>` };
+    UI.recFresh = fresh;
+    let news = '';
+    if (fresh.length) {
+      const { diff } = recState(), left = diff - fresh.reduce((n, x) => n + (x.d <= recCutoff() ? x.amt : 0), 0);
+      const say = !left ? `${fresh.length === 1 ? 'This is' : 'Together these are'} exactly why it's out.` : `Adding ${fresh.length === 1 ? 'it' : 'them all'} would leave it out by ${money(Math.abs(left))} (now ${money(Math.abs(diff))}).`;
+      const open = UI.ckFresh === undefined ? !causeFound(fresh) : UI.ckFresh;
+      news = `<section class="ck-sec"><header class="ck-h"><b>At the Bank, Not in YNABB Yet</b><span class="ck-n">${fresh.length}</span></header><p class="ck-hint">${esc(say)}</p>
+        <div class="ck-btns ck-news"><button class="btn sm${left ? '' : ' primary'}" data-action="bank-add-all">${ICON.tick} Add ${fresh.length === 1 ? 'It' : `All ${fresh.length}`}</button><button class="btn sm" data-action="ck-fresh" data-open="${open ? '1' : ''}" aria-expanded="${open}">${open ? 'Hide' : 'Show'}</button></div>${open ? `<div class="ck-list">${newRows}</div>` : ''}</section>`;
+    }
+    const cause = rows || notes ? `<section class="ck-sec"><header class="ck-h"><b>Where It's Out</b></header>${notes}${rows ? `<div class="ck-list">${rows}</div>` : ''}</section>` : '';
+    return { ids, html: cause + news };
   }
   // two matches with the same amount and close dates: shown as a pair, right way round or swapped
   const swapPartner = (t, l) => l.find((o) => o !== t && o.amt === t.amt && gapDays(o.date, t.date) <= 10);
@@ -1763,7 +1793,12 @@
     if (!gap) return '';
     const list = pastTx().filter((t) => Math.abs(t.amt) === gap && t.cleared !== 'r').sort((a, b) => (a.ik ? 1 : 0) - (b.ik ? 1 : 0)).slice(0, 6);
     if (!list.length) return '';
-    const match = (t) => { const b = bankLineFor(t); return b ? `<div class="ck-past-m"><span>Bank: ${esc(dateLabel(b.date))} · ${esc(b.bank || b.payee || '')}</span><button class="btn sm primary" data-action="gap-match" data-id="${t.id}">${ICON.tick} Match</button></div>` : ''; };
+    const match = (t) => {
+      const b = bankLineFor(t);
+      if (!b) return '';
+      const two = b.date !== t.date && t.date <= recCutoff(); // your date can be kept, if the balance covers it
+      return `<div class="ck-past-m"><span>Bank: ${esc(dateLabel(b.date))} · ${esc(b.bank || b.payee || '')}</span><button class="btn sm primary" data-action="gap-match" data-id="${t.id}">${ICON.tick} ${two ? `Match, ${esc(dateLabel(b.date))} (bank)` : 'Match'}</button>${two ? `<button class="btn sm" data-action="gap-match" data-keep="1" data-id="${t.id}">Match, ${esc(dateLabel(t.date))} (yours)</button>` : ''}</div>`;
+    };
     return `<section class="ck-sec"><header class="ck-h"><b>Same Amount as the Gap</b><span class="ck-n">${list.length}</span></header><div class="ck-past gap">${pastList(list, '', match)}</div></section>`;
   }
   // every transaction, at the foot of the reconcile page, for a squiz without leaving it
@@ -1773,9 +1808,16 @@
     const list = pastTx().filter((t) => !isTrack(t.acct)), n = UI.ckAll;
     return `${btn}<div class="ck-past all">${pastList(list.slice(0, n))}</div>${list.length > n ? `<div class="row-btns center"><button class="btn sm" data-action="ck-all-more">Show more (${list.length - n} left)</button></div>` : ''}`;
   }
-  function bankTxFrom(el, acct) {
+  // several bank lines at once: each sees the ones before it, so two alike get their own keys
+  function bankTxsFor(lines, acct) {
+    const out = [];
+    for (const x of lines) out.push(bankTxFrom({ dataset: { d: x.d, amt: x.amt, desc: x.desc } }, acct, out));
+    return out;
+  }
+  function bankTxFrom(el, acct, adding) {
     const desc = el.dataset.desc, amt = Number(el.dataset.amt), rule = ruleFor(desc, amt, acct, el.dataset.d);
-    return { id: S.uid(), acct, date: el.dataset.d, amt, bank: desc, payee: rule && rule.payee ? rule.payee : tidyPayee(desc), cat: rule ? rule.cat || null : null, memo: rule && rule.memo ? rule.memo : null, cleared: 'c', approved: false, by: myId() };
+    const base = `${acct}|${el.dataset.d}|${amt}|${E.descKey(desc)}`, n = D.tx.concat(adding || []).filter((t) => [t.ik].concat(t.iks || []).some((k) => k && k.startsWith(`${base}|`))).length;
+    return { id: S.uid(), acct, ik: `${base}|${n + 1}`, posted: el.dataset.d, date: el.dataset.d, amt, bank: desc, payee: rule && rule.payee ? rule.payee : tidyPayee(desc), cat: rule ? rule.cat || null : null, memo: rule && rule.memo ? rule.memo : null, cleared: 'c', approved: false, by: myId() };
   }
   // a bank line YNABB says is missing, matched by hand: pick the transaction it really is, whatever its date or amount
   function openBankMatch(b) {
@@ -1875,17 +1917,27 @@
       const was = ikAmt(t);
       if (was != null && was !== t.amt && !skip[t.id]) add('edited', [t], [], { was });
     }
-    // a pending hold the bank file no longer shows
-    if (start) for (const t of mine) {
-      if (!t.ik || !E.isPending(t.bank) || t.date < start || t.date >= cut || done.has(t.id) || skip[t.id]) continue;
-      if (rows.some((x) => x.amt === t.amt && /^POS\b/i.test(x.desc) && gapDays(x.d, t.date) <= 2)) continue;
+    // a pending charge the bank file no longer shows. If its final charge is in YNABB as its own line, that's one
+    // purchase that has gone through; with no final line, it's a hold the bank let go of
+    const holds = !start ? [] : mine.filter((t) => t.ik && E.isPending(t.bank) && t.date >= start && t.date < cut && !done.has(t.id) && !skip[t.id]
+      && !rows.some((x) => x.amt === t.amt && /^POS\b/i.test(x.desc) && gapDays(x.d, t.date) <= 2));
+    const finals = (t) => {
       const w = flatText(tidyPayee(t.bank)).slice(0, 6);
-      const fin = mine.find((b) => b !== t && b.ik && !E.isPending(b.bank) && b.date >= t.date && gapDays(b.date, t.date) <= 14 && w.length >= 4 && flatText(b.bank).includes(w));
-      add('hold', [t], [], { fin });
+      return w.length < 4 ? [] : mine.filter((b) => b !== t && b.ik && !b.match && !b.pair && !(b.iks || []).length && !used.has(b.id) && !E.isPending(b.bank)
+        && Math.sign(b.amt) === Math.sign(t.amt) && b.date >= shiftDay(t.date, -1) && gapDays(b.date, t.date) <= 14 && flatText(b.bank).includes(w))
+        .sort((x, y) => (y.amt === t.amt ? 1 : 0) - (x.amt === t.amt ? 1 : 0) || gapDays(x.date, t.date) - gapDays(y.date, t.date));
+    };
+    // exact amounts claim their final line first
+    for (const exact of [true, false]) for (const t of holds) {
+      // "Keep Separate" was said about this one: leave both alone
+      if (done.has(t.id) || Object.keys(skip).some((k) => k.startsWith(t.id + '|'))) continue;
+      const fin = finals(t).find((b) => !exact || b.amt === t.amt);
+      if (fin) add('gone', [t], [fin]);
+      else if (!exact) add('hold', [t], []);
     }
     if (!start) return { items, start, cut, future: mine.filter((t) => t.date > cut) };
     // typed by hand, not reconciled; and the bank's own lines they could be
-    const typed = mine.filter((t) => !t.ik && t.cleared !== 'r' && !done.has(t.id) && t.date >= shiftDay(start, -10) && !/^(starting balance|reconciliation adjustment)$/i.test(t.payee || ''));
+    const typed = mine.filter((t) => !t.ik && !(t.bank && t.cleared === 'c') && t.cleared !== 'r' && !done.has(t.id) && t.date >= shiftDay(start, -10) && !/^(starting balance|reconciliation adjustment)$/i.test(t.payee || ''));
     const bank = mine.filter((b) => b.ik && !done.has(b.id) && b.date >= shiftDay(start, -10) && b.date <= cut);
     const ok = (t) => !done.has(t.id) && !skip[t.id];
     // "Not the same" rules out just that pairing
@@ -1955,6 +2007,13 @@
     const [t] = it.ts, approvedIf = (k) => (k.cat || (k.splits && k.splits.length) || k.transfer ? Object.assign(k, { approved: true }) : k);
     if (it.kind === 'edited') return t.splits && t.splits.length ? null : { puts: [Object.assign({}, t, { amt: it.was })], removes: [] };
     if (it.kind === 'hold') return { puts: [], removes: [t] };
+    if (it.kind === 'gone') {
+      // the final line stays, and takes the pending one's name, category, note and receipt
+      const b = it.bs[0], mine = t.cat || (t.splits && t.splits.length && t.amt === b.amt);
+      const k = carryInto(Object.assign({}, b, mine ? { cat: null, splits: null } : {}), t);
+      if (t.payee && t.payee !== tidyPayee(t.bank)) k.payee = t.payee;
+      return { puts: [approvedIf(k)], removes: [t] };
+    }
     // a transfer goes from both accounts, or the other side is left behind on its own
     if (it.kind === 'extra') return { puts: [], removes: [t].concat(t.pair && D.txById[t.pair] ? [D.txById[t.pair]] : []) };
     if (it.kind === 'same' || it.kind === 'amount') return { puts: [approvedIf(carryInto(it.bs[0], t))], removes: [t] };
@@ -1973,14 +2032,14 @@
     }
     return null;
   }
-  async function recFix(list) {
+  async function recFix(list, keepDate) {
     const puts = {}, removes = {};
     let n = 0;
     for (const it of list) {
       const p = recFixPlan(it);
       if (!p) continue;
       n++;
-      p.puts.forEach((x) => (puts[x.id] = x));
+      p.puts.forEach((x) => (puts[x.id] = keepDate ? Object.assign({}, x, { posted: x.posted || x.date, date: it.ts[0].date }) : x));
       p.removes.forEach((x) => (removes[x.id] = x));
     }
     if (!n) return;
@@ -2021,7 +2080,7 @@
     return Object.assign(line(every ? '' : 'ok', `Deleting ${n === 1 ? 'it' : `all ${n}`} leaves it out by ${money(Math.abs(left))}. ${also}`), { mark: null });
   }
   // which checklist heading each kind of mismatch goes under
-  const RD_SEC = { same: 'double', amount: 'amount', transfer: 'amount', parts: 'parts', joined: 'joined', edited: 'fix', hold: 'hold', extra: 'extra' };
+  const RD_SEC = { same: 'double', amount: 'amount', transfer: 'amount', parts: 'parts', joined: 'joined', edited: 'fix', hold: 'hold', gone: 'update', extra: 'extra' };
   // a mismatch as a checklist row: the tick does the fix, open it to see both sides and the other choice
   function rdRow(it, i, mark) {
     const [t] = it.ts, b = it.bs[0], mm = (x) => money(Math.abs(x)), key = `rd:${it.ts.concat(it.bs).map((x) => x.id).join(':')}`, open = UI.ckOpen === key;
@@ -2034,17 +2093,20 @@
       parts: `Manual ${mm(t.amt)} · Bank charged it in parts`,
       joined: `Manual ${it.ts.map((x) => mm(x.amt)).join(' + ')} → Bank ${ba} in one payment`,
       edited: `Edited ${mm(t.amt)} → Bank ${mm(it.was)}`,
-      hold: it.fin ? `Pending hold · final charge ${mm(it.fin.amt)}` : "Pending hold the bank's let go of",
+      hold: "The bank never charged this",
+      gone: b && t.amt !== b.amt ? `Pending ${mm(t.amt)} → Bank ${ba}` : 'Was pending, now gone through',
       extra: 'No matching bank transaction found',
     }[it.kind];
     const half = (lbl, x, amt) => `<div class="ck-cr"><span class="ck-cl">${lbl}</span><span class="ck-cn">${esc(x.payee || tidyPayee(x.bank) || 'No payee')}${x.memo ? ` · <i>${esc(x.memo)}</i>` : ''}<small>${esc(dateLabel(x.date))}${E.isPending(x.bank) ? ' · pending' : ''}</small>${x.bank ? `<small class="mono">${esc(x.bank)}</small>` : ''}</span><b>${esc(mm(amt != null ? amt : x.amt))}</b></div>`;
-    const sides = it.kind === 'hold' ? half('Bank hold', t) + (it.fin ? half('Final', it.fin) : '')
+    const sides = it.kind === 'hold' ? half('Bank hold', t)
+      : it.kind === 'gone' ? half('Pending', t) + half('Bank', b)
       : it.kind === 'edited' ? half('Bank', t, it.was) + half('YNABB', t)
       : it.ts.map((x) => half('Manual', x)).join('') + it.bs.map((x) => half('Bank', x)).join('');
-    const yes = { same: 'Match', hold: 'Remove the Hold', extra: 'Delete' }[it.kind] || `Use the Bank's`;
-    const no = { hold: 'Keep It', edited: 'Leave It', extra: 'Keep It' }[it.kind] || 'Not the Same';
+    const yes = { same: 'Match', gone: 'Same Purchase', hold: 'Remove the Hold', extra: 'Delete' }[it.kind] || `Use the Bank's`;
+    const no = { gone: 'Keep Separate', hold: 'Keep It', edited: 'Leave It', extra: 'Keep It' }[it.kind] || 'Not the Same';
     const tickAct = fix ? 'rd-fix' : 'rd-skip', tickLbl = fix ? yes : no;
-    const amtUp = !['amount', 'transfer', 'edited', 'joined'].includes(it.kind);
+    const dates = fix && ['same', 'amount', 'gone'].includes(it.kind) && b && b.date !== t.date && t.date <= recCutoff();
+    const amtUp = !['amount', 'transfer', 'edited', 'joined'].includes(it.kind) && !(it.kind === 'gone' && t.amt !== b.amt);
     return `<div class="ck-row${open ? ' open' : ''}">
         <button class="ck-main" data-action="chk-peek" data-id="${key}" aria-expanded="${open}" title="${open ? 'Show less' : 'Show the details'}">
           <span class="ck-l1"><span class="ck-p">${esc(t.payee || tidyPayee(t.bank) || 'No payee')}</span>${amtUp ? `<span class="ck-a ${t.amt > 0 ? 'pos' : ''}">${txAmt(t.amt)}</span>` : ''}</span>
@@ -2052,7 +2114,7 @@
           ${del ? (mark && mark.has(i) ? `<span class="ck-d ck-fitd">${mark.size === 1 ? 'Deleting this makes it match' : 'Deleting this helps it match'}</span>` : '') : `<span class="ck-d">${esc(line)}</span>`}
         </button>
         <div class="ck-side"><button class="ck-tick${del ? ' ck-del' : ''}" data-action="${tickAct}" data-i="${i}" aria-label="${esc(tickLbl)}" title="${esc(tickLbl)}">${del ? ICON.cross : ICON.tick}</button></div>
-        ${open ? `<div class="ck-more">${sides}<div class="ck-btns">${del ? `<button class="btn sm danger" data-action="rd-fix" data-i="${i}">${ICON.cross} Delete</button><button class="btn sm" data-action="rd-skip" data-i="${i}">Keep It</button>` : fix ? `<button class="btn sm primary" data-action="rd-fix" data-i="${i}">${ICON.tick} ${esc(yes)}</button><button class="btn sm" data-action="rd-skip" data-i="${i}">${esc(no)}</button>` : `<button class="btn sm primary" data-action="rd-skip" data-i="${i}">${ICON.tick} ${esc(no)}</button>`}</div></div>` : ''}
+        ${open ? `<div class="ck-more">${sides}<div class="ck-btns">${del ? `<button class="btn sm danger" data-action="rd-fix" data-i="${i}">${ICON.cross} Delete</button><button class="btn sm" data-action="rd-skip" data-i="${i}">Keep It</button>` : fix ? `<button class="btn sm primary" data-action="rd-fix" data-i="${i}">${ICON.tick} ${esc(dates ? `${yes}, ${dateLabel(b.date)} (bank)` : yes)}</button>${dates ? `<button class="btn sm" data-action="rd-fix" data-keep="1" data-i="${i}">${esc(yes)}, ${esc(dateLabel(t.date))} (yours)</button>` : ''}<button class="btn sm" data-action="rd-skip" data-i="${i}">${esc(no)}</button>` : `<button class="btn sm primary" data-action="rd-skip" data-i="${i}">${ICON.tick} ${esc(no)}</button>`}</div></div>` : ''}
       </div>`;
   }
 
@@ -2109,7 +2171,8 @@
     // 2. entries typed by hand that line up with the bank's lines, or that the bank never had
     const typed = { puts: [], removes: [], lines: [] };
     for (const it of recDiff().items) {
-      if (it.kind === 'hold' || it.kind === 'edited') continue;
+      // a different final amount waits for a tick
+      if (it.kind === 'hold' || it.kind === 'edited' || (it.kind === 'gone' && it.ts[0].amt !== it.bs[0].amt)) continue;
       const p = recFixPlan(it), [t] = it.ts, b = it.bs[0];
       if (!p) continue;
       typed.puts.push(...p.puts); typed.removes.push(...p.removes);
@@ -2120,6 +2183,7 @@
         transfer: `Transfer ${nameOf(t)}: you entered ${money(Math.abs(t.amt))}, the bank moved ${money(Math.abs(b && b.amt))}. Used the bank's.`,
         parts: `${nameOf(t)} ${signed(t.amt)}: the bank took it in ${it.bs.length} parts. Matched them.`,
         joined: `${it.ts.map(nameOf).join(' + ')}: the bank took them in one payment. Matched them.`,
+        gone: `${nameOf(t)} ${signed(t.amt)}: the pending charge has gone through. Kept one, with your details.`,
         extra: `Removed ${nameOf(t)} ${signed(t.amt)} on ${dateLabel(t.date)}: entered by hand, but the bank never had it.`,
       }[it.kind] || `${nameOf(t)}: matched to the bank.` });
     }
@@ -2137,8 +2201,8 @@
           lines.push({ text: `${nameOf(t)} ${signed(t.amt)} was in twice (${dateLabel(t.date)} and ${dateLabel(o.date)}), but the bank has it once. Kept one.`, ids: [k.id] });
         }
         for (const x of p.theirs) {
-          const rule = ruleFor(x.desc, x.amt, acct, x.d);
-          const n = { id: S.uid(), acct, date: x.d, amt: x.amt, bank: x.desc, payee: rule && rule.payee ? rule.payee : tidyPayee(x.desc), cat: rule ? rule.cat || null : null, memo: rule && rule.memo ? rule.memo : null, cleared: 'c', approved: false, by: myId() };
+          if (likelyEntry(x, acct, new Set())) return null;
+          const n = bankTxFrom({ dataset: { d: x.d, amt: x.amt, desc: x.desc } }, acct, adds);
           adds.push(n); lines.push({ text: `Added ${n.payee} ${signed(n.amt)} on ${dateLabel(n.date)}: the bank has it, YNABB didn't.`, ids: [n.id] });
         }
       }
@@ -2146,6 +2210,12 @@
     })();
     // the first that matches the bank exactly, and isn't a big sweep
     for (const p of [twice, typed, join(twice, typed), file]) if (p && p.lines.length && p.lines.length <= 10 && closes(p)) return p;
+    const res = balanceCheck(acct), taken = new Set();
+    const fresh = ((res && res.steps) || []).flatMap((p) => p.theirs || []).filter((x) => { const c = likelyEntry(x, acct, taken); if (c) taken.add(c.id); return !c; });
+    if (fresh.length && fresh.length <= 20 && causeFound(fresh)) {
+      const adds = bankTxsFor(fresh, acct);
+      return { puts: adds, removes: [], lines: adds.map((n) => ({ text: `Added ${n.payee} ${signed(n.amt)} on ${dateLabel(n.date)}: new from the bank.`, ids: [n.id] })) };
+    }
     return null;
   }
   async function recAuto() {
@@ -3450,7 +3520,7 @@
     if (!ok.length) return;
     const lo = ok.reduce((m, r) => (r.date < m ? r.date : m), ok[0].date), hi = ok.reduce((m, r) => (r.date > m ? r.date : m), ok[0].date);
     const kept = ((S.items('bankrows')[acct] || {}).rows || []).filter((x) => x.slice(0, 10) < lo || x.slice(0, 10) > hi);
-    const add = ok.map((r) => `${r.date}|${r.amt}|${String(r.desc || '').replace(/[|\s]+/g, ' ').trim().slice(0, 30)}`);
+    const add = ok.map((r) => `${r.date}|${r.amt}|${E.shortDesc(r.desc)}`);
     await guard(S.write('meta', 'bankrows', { items: { [acct]: { rows: kept.concat(add).sort() } } }));
   }
   const bankDate = (t) => (t.match && t.match.posted) || t.posted || (t.match && t.match.date) || t.date;
@@ -4382,7 +4452,15 @@
     'chk-open': (el) => openTx(D.txById[el.dataset.id]),
     'ck-all-tx': () => { UI.ckAll = UI.ckAll ? 0 : 30; render(); },
     'ck-all-more': () => { UI.ckAll += 50; render(); },
-    'gap-match': (el) => { const t = D.txById[el.dataset.id], b = t && UI.rec && bankLineFor(t); if (b) recFix([{ kind: 'same', ts: [t], bs: [b] }]); },
+    'ck-fresh': (el) => { UI.ckFresh = !el.dataset.open; render(); },
+    'bank-add-all': async () => {
+      if (!UI.rec || !(UI.recFresh || []).length) return;
+      const adds = bankTxsFor(UI.recFresh, UI.rec.acct); // counted now: the list empties once they're in
+      S.newStep(); await putTxs(adds); S.newStep();
+      toast(`Added ${adds.length}. Give any new ones a category below.`);
+      render();
+    },
+    'gap-match': (el) => { const t = D.txById[el.dataset.id], b = t && UI.rec && bankLineFor(t); if (b) recFix([{ kind: 'same', ts: [t], bs: [b] }], !!el.dataset.keep); },
     'chk-pair-ok': async (el) => {
       const ids = [el.dataset.a, el.dataset.b], rec = UI.rec;
       S.newStep(); await approve(ids); S.newStep(); render();
@@ -4438,13 +4516,15 @@
       if (el.dataset.open) openTx(D.txById[t.id]);
     },
     'bank-match': (el) => openBankMatch(bankTxFrom(el, UI.rec.acct)),
+    'bank-take': (el) => { const t = D.txById[el.dataset.t]; if (t && UI.rec) recFix([{ kind: t.pair ? 'transfer' : 'same', ts: [t], bs: [bankTxFrom(el, t.acct)] }], !!el.dataset.keep); },
+    'bank-not': (el) => { UI.recSkip = Object.assign({}, UI.recSkip, { [`${el.dataset.t}|${el.dataset.d}|${el.dataset.amt}`]: true }); render(); },
     'bc-back': () => { UI.bc.find = null; UI.q = ''; UI.sel = null; UI.f.from = bcSince(UI.bc.acct); UI.f.to = ''; UI.bc.step = null; render(); window.scrollTo(0, 0); },
     'bc-go': (el) => { const id = el.dataset.id || null, tt = D.txById[id];
       if (!el.dataset.q) { if (tt && ((UI.f.from && tt.date < UI.f.from) || (UI.f.to && tt.date > UI.f.to))) { UI.f.from = ''; UI.f.to = ''; UI.bc.step = null; } }
       else { UI.bc.find = el.dataset.q; UI.q = UI.bc.find; UI.f.from = ''; UI.f.to = ''; } UI.f.acct = UI.bc.acct; UI.limit = 150; UI.sel = id; render(); if (!id) { window.scrollTo(0, 0); return; } setTimeout(() => { const r = document.querySelector(`.txr[data-row="${id}"]`); if (r) r.scrollIntoView({ block: 'center' }); }, 40); },
     'rec-stop': () => { UI.dbl = false; UI.rec = null; UI.only = null; UI.recSkip = null; saveUI(); render(); },
     'rd-fix-many': (el) => { const l = el.dataset.is.split(',').map((i) => (UI.recItems || [])[+i]).filter(Boolean); if (l.length) recFix(l); },
-    'rd-fix': (el) => { const it = (UI.recItems || [])[+el.dataset.i]; if (it) recFix([it]); },
+    'rd-fix': (el) => { const it = (UI.recItems || [])[+el.dataset.i]; if (it) recFix([it], !!el.dataset.keep); },
     // "Not the same" / "Keep it": stop suggesting this one while reconciling
     'rd-skip': (el) => {
       const it = (UI.recItems || [])[+el.dataset.i];

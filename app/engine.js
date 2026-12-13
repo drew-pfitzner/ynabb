@@ -625,6 +625,8 @@
     return m ? `${+m[1]}|${+m[2]}:${m[3]}` : null;
   }
   const commonStart = (a, b) => { let n = 0; while (n < a.length && a[n] === b[n]) n++; return n; };
+  // the short copy of a bank line kept for the balance check
+  const shortDesc = (desc) => String(desc || '').replace(/[|\s]+/g, ' ').trim().slice(0, 30);
   function classifyImport(acctId, rows, existing) {
     const byIk = new Set();
     for (const t of existing) { if (t.ik) byIk.add(t.ik); for (const k of t.iks || []) byIk.add(k); }
@@ -632,6 +634,14 @@
     const seen = {};
     const used = new Set();
     const candidates = existing.filter((t) => !t.ik);
+    // entries whose own line is in this file word for word can't also stand for another line
+    const exactIks = new Set();
+    const keyed = {};
+    for (const r of rows) {
+      const base = r.fitid ? null : acctId + '|' + (r.posted || r.date) + '|' + r.amt + '|' + descKey(r.desc);
+      if (base) { keyed[base] = (keyed[base] || 0) + 1; exactIks.add(base + '|' + keyed[base]); }
+    }
+    const exact = new Set(imported.filter((t) => [t.ik].concat(t.iks || []).some((k) => exactIks.has(k))).map((t) => t.id));
     const out = rows.map((r) => {
       let ik;
       if (r.fitid) ik = acctId + '|f|' + r.fitid;
@@ -641,6 +651,9 @@
         ik = base + '|' + seen[base];
       }
       if (byIk.has(ik)) return Object.assign({}, r, { ik, status: 'dupe' });
+      // added while reconciling, from the short copy of this line: the same line, so it keeps that entry's key
+      const cut = imported.find((t) => !used.has(t.id) && !exact.has(t.id) && t.amt === r.amt && t.bank && t.bank !== r.desc && t.bank === shortDesc(r.desc) && (t.posted || t.date) === (r.posted || r.date));
+      if (cut) { used.add(cut.id); return Object.assign({}, r, { ik: cut.ik, status: 'dupe', dupeOf: cut.id }); }
       // a purchase imported earlier while pending ("POS 01/10 SHOP   SUBURB") that has now cleared ("V1234 01/10 SHOPSUBURB 7436…")
       if (!isPending(r.desc)) {
         const shop = shopKey(r.desc);
@@ -739,7 +752,7 @@
 
   const api = {
     INCOME, START, monthOf, addMonths, monthDiff, todayISO, parseMoney, buildTree, descendants, txParts,
-    dayMonth, dmNear, targetInfo, computeMonth, planAutoAssign, monthlyOf, subtreeMonthly, checkTargets, accountBalances, descKey, parseCSV, parseDate,
+    dayMonth, dmNear, targetInfo, computeMonth, planAutoAssign, monthlyOf, subtreeMonthly, checkTargets, accountBalances, descKey, shortDesc, parseCSV, parseDate,
     guessDateFormat, parseOFX, parseQIF, classifyImport, dateFromDesc, shopKey, isPending, sameWords, atmKey,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

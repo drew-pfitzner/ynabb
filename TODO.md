@@ -31,6 +31,7 @@ How this works: ask Claude to "add X to the todo list", or edit this file. When 
 
 ## Done
 
+- 2026-12-14: **Pending charges and missing bank lines in reconcile (Dani).** A pending charge that has gone through shows and joins as **Gone Through**, keeping your name, category, note and receipt. Missing bank lines show a **Possible match**, with the bank's date or yours. Lines new from the bank sit under **At the Bank, Not in YNABB Yet** with **Add All**, and are added by themselves when that explains the gap. A later import doesn't add them a second time.
 - 2026-12-14: **Match from Where It's Out (Dani).** Those rows open like the others, with a pencil, a tick, Find the Match (searchable pop-up) and Add as New.
 - 2026-12-14: **Finding the gap while reconciling (Dani).** Search finds amounts and keeps the number keyboard up, anything for exactly the amount you're out by is listed with a Match button, and Show all transactions sits at the bottom.
 - 2026-12-14: **Import button hidden on the phone (Dani).** Tall pop-ups now fit the part of the screen you can see, so Back and Import stay at the bottom.
