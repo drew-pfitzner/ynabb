@@ -1672,14 +1672,24 @@
     const res = balanceCheck(UI.rec.acct);
     const ids = new Set();
     if (!res || !res.steps.length) return { html: '', ids };
-    const row = (name, amt, date, what, btn) => `<div class="ck-row"><div class="ck-main"><span class="ck-l1"><span class="ck-p">${esc(name)}</span><span class="ck-a ${amt > 0 ? 'pos' : ''}">${txAmt(amt)}</span></span><span class="ck-c">${esc(dateLabel(date))}</span><span class="ck-d">${esc(what)}</span></div><div class="ck-side">${btn}</div></div>`;
-    const open = (t) => `<button class="btn sm ck-pen" data-action="chk-open" data-id="${t.id}" aria-label="Open it" title="Open it">${PEN}</button>`;
+    // the same shape as every other row here: tap for the details, pencil and tick at the side
+    const row = (key, name, amt, date, what, side, more) => {
+      const open = UI.ckOpen === key;
+      return `<div class="ck-row${open ? ' open' : ''}"><button class="ck-main" data-action="chk-peek" data-id="${key}" aria-expanded="${open}" title="${open ? 'Show less' : 'Show the details'}"><span class="ck-l1"><span class="ck-p">${esc(name)}</span><span class="ck-a ${amt > 0 ? 'pos' : ''}">${txAmt(amt)}</span></span><span class="ck-c">${esc(dateLabel(date))}</span><span class="ck-d">${esc(what)}</span></button><div class="ck-side">${side}</div>${open ? `<div class="ck-more">${more}</div>` : ''}</div>`;
+    };
+    const pen = (t) => `<button class="btn sm ck-pen" data-action="chk-open" data-id="${t.id}" aria-label="Edit" title="Edit">${PEN}</button>`;
     let rows = '', notes = '';
     for (const p of res.steps) {
       if (p.before) { notes += `<p class="ck-hint">It was already out by ${esc(money(Math.abs(p.change)))} on ${esc(dateLabel(p.to))}, the first day of the bank files YNABB has. Import a bank file that goes back further.</p>`; continue; }
-      (p.ours || []).filter((t) => !skip.has(t.id)).forEach((t) => ids.add(t.id) && (rows += row(nameOf(t), t.amt, t.date, 'In YNABB, but not at the bank', open(t))));
-      (p.theirs || []).forEach((x) => (rows += row(tidyPayee(x.desc), x.amt, x.d, 'At the bank, missing from YNABB', `<button class="btn sm" data-action="bc-add" data-d="${x.d}" data-amt="${x.amt}" data-desc="${esc(x.desc)}">Add</button>`)));
-      (p.differ || []).filter(({ t }) => !skip.has(t.id)).forEach(({ t, r }) => ids.add(t.id) && (rows += row(nameOf(t), t.amt, t.date, `The bank says ${signed(r.amt)}`, open(t))));
+      (p.ours || []).filter((t) => !skip.has(t.id)).forEach((t) => ids.add(t.id) && (rows += row(`wo:${t.id}`, nameOf(t), t.amt, t.date, 'In YNABB, but not at the bank', pen(t), chkCompare(t))));
+      (p.theirs || []).forEach((x, i) => {
+        const d = `data-d="${x.d}" data-amt="${x.amt}" data-desc="${esc(x.desc)}"`;
+        rows += row(`wb:${x.d}:${x.amt}:${i}:${x.desc}`, tidyPayee(x.desc), x.amt, x.d, 'At the bank, missing from YNABB',
+          `<button class="btn sm ck-pen" data-action="bc-add" data-open="1" ${d} aria-label="Add it and edit" title="Add it and edit">${PEN}</button><button class="ck-tick" data-action="bc-add" ${d} aria-label="Add it" title="Add it">${ICON.tick}</button>`,
+          `<div class="ck-cr"><span class="ck-cl">Bank</span><span class="ck-cn"><span class="mono">${esc(x.desc)}</span><small>${esc(dateLabel(x.d))}</small></span><b>${esc(money(Math.abs(x.amt)))}</b></div>
+          <div class="ck-btns"><button class="btn sm primary" data-action="bank-match" ${d}>${ICON.search} Find the Match</button><button class="btn sm" data-action="bc-add" ${d}>Add as New</button></div>`);
+      });
+      (p.differ || []).filter(({ t }) => !skip.has(t.id)).forEach(({ t, r }) => ids.add(t.id) && (rows += row(`wd:${t.id}`, nameOf(t), t.amt, t.date, `The bank says ${signed(r.amt)}`, pen(t), chkCompare(t))));
       if (!p.explained) notes += `<p class="ck-hint">Between ${esc(dateLabel(p.from))} and ${esc(dateLabel(p.to))} it went ${esc(money(Math.abs(p.change)))} out${rows ? ", and these don't explain all of it" : ''}. Something there is probably dated differently to the bank. Compare those days with your statement.</p>`;
     }
     if (!rows && !notes) return { html: '', ids };
@@ -1762,6 +1772,27 @@
     if (!UI.ckAll) return btn;
     const list = pastTx().filter((t) => !isTrack(t.acct)), n = UI.ckAll;
     return `${btn}<div class="ck-past all">${pastList(list.slice(0, n))}</div>${list.length > n ? `<div class="row-btns center"><button class="btn sm" data-action="ck-all-more">Show more (${list.length - n} left)</button></div>` : ''}`;
+  }
+  function bankTxFrom(el, acct) {
+    const desc = el.dataset.desc, amt = Number(el.dataset.amt), rule = ruleFor(desc, amt, acct, el.dataset.d);
+    return { id: S.uid(), acct, date: el.dataset.d, amt, bank: desc, payee: rule && rule.payee ? rule.payee : tidyPayee(desc), cat: rule ? rule.cat || null : null, memo: rule && rule.memo ? rule.memo : null, cleared: 'c', approved: false, by: myId() };
+  }
+  // a bank line YNABB says is missing, matched by hand: pick the transaction it really is, whatever its date or amount
+  function openBankMatch(b) {
+    let q = '';
+    const list = () => {
+      const words = q.trim().toLowerCase().split(/\s+/).map((w) => w.replace(/^\$/, '').replace(/,/g, '')).filter(Boolean);
+      const hits = pastTx().filter((t) => { if (t.acct !== b.acct) return false; const h = txSearchText(t); return words.every((w) => h.includes(w)); })
+        .sort((x, y) => (y.amt === b.amt ? 1 : 0) - (x.amt === b.amt ? 1 : 0)); // the same amount first, then newest
+      if (!hits.length) return '<p class="ck-past-none">Nothing found.</p>';
+      return hits.slice(0, 60).map((t) => `<div class="ck-past-r"><button class="ck-past-b" data-saction="take" data-id="${t.id}"><span class="ck-p">${esc(t.payee || tidyPayee(t.bank) || 'No payee')}</span><b class="${t.amt > 0 ? 'pos' : ''}">${txAmt(t.amt)}</b>
+        <span class="ck-c">${esc(catLabel(t) || 'Uncategorized')} · ${esc(dateLabel(t.date))}${t.cleared === 'r' ? ' · reconciled' : ''}${t.splits && t.splits.length && t.amt !== b.amt ? ' · its split will need redoing' : ''}</span></button></div>`).join('')
+        + (hits.length > 60 ? `<p class="ck-past-none">Showing 60 of ${hits.length}. Search to narrow it down.</p>` : '');
+    };
+    openSheet({ title: 'Find the match', body: `<p class="hint">Bank: <b>${esc(money(Math.abs(b.amt)))}</b> on ${esc(dateLabel(b.date))}<br><small class="mono">${esc(b.bank)}</small><br>Tap the transaction it is. The bank's date and amount are used.</p>
+      <div class="search"><span aria-hidden="true">${ICON.search}</span><input id="bm-q" type="search" placeholder="Search name or amount" aria-label="Search transactions" autocomplete="off"></div><div id="bm-list">${list()}</div>` });
+    sheet.onInput = (el) => { if (el.id === 'bm-q') { q = el.value; $('#bm-list').innerHTML = list(); } };
+    sheet.actions = { take: (el) => { const t = D.txById[el.dataset.id]; closeSheet(); if (t && UI.rec) recFix([{ kind: t.pair ? 'transfer' : 'same', ts: [t], bs: [b] }]); } };
   }
   function chkRow(t) {
     const [k, line] = checkOf(t);
@@ -4400,12 +4431,13 @@
     'bc-fix': (el) => bcFix(UI.bc.acct, el.dataset.k === '' ? null : Number(el.dataset.k)),
     'bc-lock': () => bcLock(UI.bc.acct),
     'bc-add': async (el) => {
-      const acct = (UI.bc || UI.rec).acct, desc = el.dataset.desc, rule = ruleFor(desc, Number(el.dataset.amt), acct, el.dataset.d);
-      const t = { id: S.uid(), acct, date: el.dataset.d, amt: Number(el.dataset.amt), bank: desc, payee: rule && rule.payee ? rule.payee : tidyPayee(desc), cat: rule ? rule.cat || null : null, memo: rule && rule.memo ? rule.memo : null, cleared: 'c', approved: false, by: myId() };
+      const t = bankTxFrom(el, (UI.bc || UI.rec).acct);
       S.newStep(); await putTxs([t]); S.newStep();
       toast(`Added ${t.payee} ${signed(t.amt)} on ${dateLabel(t.date)}${t.cat ? '' : '. Give it a category in Needs review'}. ${MAC ? '⌘Z' : 'Ctrl+Z'} to undo.`);
       render();
+      if (el.dataset.open) openTx(D.txById[t.id]);
     },
+    'bank-match': (el) => openBankMatch(bankTxFrom(el, UI.rec.acct)),
     'bc-back': () => { UI.bc.find = null; UI.q = ''; UI.sel = null; UI.f.from = bcSince(UI.bc.acct); UI.f.to = ''; UI.bc.step = null; render(); window.scrollTo(0, 0); },
     'bc-go': (el) => { const id = el.dataset.id || null, tt = D.txById[id];
       if (!el.dataset.q) { if (tt && ((UI.f.from && tt.date < UI.f.from) || (UI.f.to && tt.date > UI.f.to))) { UI.f.from = ''; UI.f.to = ''; UI.bc.step = null; } }
