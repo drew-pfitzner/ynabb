@@ -1228,6 +1228,9 @@ button.bc-line { cursor: pointer; } button.bc-line:hover, button.bc-line:focus-v
   :root[data-layout="desktop"] .t-ac { display: none; }
 }
 .t-desc { grid-area: desc; font-size: 12.5px; color: var(--muted); }
+/* a split showing one category's share: the whole amount appears once you tap the row */
+.t-full { display: none; font-weight: 600; }
+.txr.selected .t-full { display: block; }
 .d-memo { color: var(--ink); }
 .d-bank { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
 .th-desc { grid-area: desc; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
@@ -1392,6 +1395,7 @@ button.bc-line { cursor: pointer; } button.bc-line:hover, button.bc-line:focus-v
 :root[data-layout="phone"][data-txline="note"] .txr.open .tx-main:not(:has(.d-memo)) .t-payee { color: var(--ink); font-weight: 600; }
 :root[data-layout="phone"] .txr.open .tx-pen { display: inline-grid; place-items: center; position: absolute; right: 8px; bottom: 8px; width: 34px; height: 34px; border: 0; border-radius: 8px; background: none; color: var(--muted); -webkit-tap-highlight-color: transparent; }
 :root[data-layout="phone"] .txr.open .tx-pen svg { width: 19px; height: 19px; }
+:root[data-layout="phone"] .txr.open .t-full { display: block; flex-basis: 100%; order: 3; }
 :root[data-layout="phone"] .txr.open .tx-pen:active { background: var(--surface); color: var(--ink); }
 /* phone: the header stays at the top (clear of the clock and battery); headings stick under it */
 .page-name { display: none; }

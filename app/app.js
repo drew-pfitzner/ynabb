@@ -2403,7 +2403,7 @@
   const isUncat = (t) => (t.splits && t.splits.length ? t.splits.some((p) => !p.cat) : !t.cat) && !(t.transfer && !trkXfer(t)) && !isTrack(t.acct);
   function txCatLabel(t) {
     const share = catShare(t);
-    if (share) return `<span class="tcat">Split: ${share.cats.map((c) => esc(c === INCOME ? 'Ready to Assign' : catName(c))).join(', ')}</span>`;
+    if (share) return `<span class="tcat">Split: ${share.cats.map((c) => esc(c === INCOME ? 'Ready to Assign' : catName(c))).join(', ')}</span><span class="t-full">Full receipt ${money(Math.abs(t.amt))}</span>`;
     if (t.transfer) {
       const x = `${isDebt(t.transfer) && t.amt < 0 ? 'Payment to' : isDebt(t.acct) && t.amt > 0 ? 'Payment from' : t.amt < 0 ? 'Transfer to' : 'Transfer from'} ${esc(acctName(t.transfer))}`;
       return trkXfer(t) ? `<span class="tcat ${t.cat ? 'xfer' : 'none'}">${x} · ${t.cat ? esc(catName(t.cat)) : 'Uncategorized'}</span>` : `<span class="tcat xfer">${x}</span>`;
