@@ -258,6 +258,27 @@
     openTx(null, fill);
   }
   window.addEventListener('hashchange', () => { if (S.ready()) addFromLink(); });
+  // redraw the page around a search box without ever taking the box out: a phone treats a rebuilt box as
+  // a new one and flips the keyboard back to letters after every number typed
+  function redrawAround(root, html, box) {
+    const fresh = document.createElement('div'); fresh.innerHTML = html;
+    let now = fresh.querySelector('#' + CSS.escape(box.id));
+    const pairs = [];
+    for (let old = box; old !== root; old = old.parentNode, now = now.parentNode) {
+      if (!now || now === fresh) return false;
+      pairs.push([old, now]);
+    }
+    if (!now || now !== fresh) return false;
+    for (const [old, neu] of pairs) {
+      const to = old.parentNode, from = neu.parentNode;
+      if (to !== root) to.className = from.className;
+      while (old.previousSibling) old.previousSibling.remove();
+      while (old.nextSibling) old.nextSibling.remove();
+      while (from.firstChild !== neu) to.insertBefore(from.firstChild, old);
+      while (neu.nextSibling) to.appendChild(neu.nextSibling);
+    }
+    return true;
+  }
   function render() {
     if (!S.ready()) { renderChrome(); view().innerHTML = '<p class="loading">Loading your budget…</p>'; return; }
     if (isAddLink()) setTimeout(addFromLink, 0);
@@ -279,8 +300,10 @@
     if (Object.values(D.accounts).some((x) => DEBT_TYPES[x.type] && !D.debt[x.id])) setTimeout(healDebt, 0);
     renderChrome();
     const empty = !Object.keys(D.cats).length && !Object.keys(D.accounts).length;
-    view().innerHTML = empty ? viewWelcome() : ({ budget: viewBudget, tx: viewTx, accounts: viewAccounts, settings: viewSettings }[UI.view] || viewBudget)();
-    if (keep) {
+    const html = empty ? viewWelcome() : ({ budget: viewBudget, tx: viewTx, accounts: viewAccounts, settings: viewSettings }[UI.view] || viewBudget)();
+    const searching = keep && a.type === 'search' && a.isConnected && redrawAround(view(), html, a);
+    if (!searching) view().innerHTML = html;
+    if (keep && !searching) {
       const n = view().querySelector(keep.sel);
       if (n) { n.focus({ preventScroll: true }); if (keep.text && !n.classList.contains('asg')) { try { n.setSelectionRange(keep.s, keep.e); } catch (e) { /* not a text field */ } } }
     }
@@ -1642,7 +1665,7 @@
         ${info ? `<p class="ck-hint">${CHECK_HINT[k].filter(Boolean).map(esc).join('<br>')}</p>` : ''}${k === 'extra' ? gone.html : ''}${body}</section>`;
     };
     const search = !UI.ckFind ? `<button class="linkish ck-findlink" data-action="ck-find">${ICON.search} Search past transactions</button>` : `<div class="search ck-q"><span aria-hidden="true">${ICON.search}</span><input id="ckq" type="search" data-live="0" placeholder="Search past transactions" value="${esc(UI.ckQ || '')}" aria-label="Search past transactions" autocomplete="off" enterkeyhint="search"></div>${pastSearch()}`;
-    return recCard() + recDoneCard() + search + `<div class="ck">${where.html}${CHECK_ORDER.map(sec).join('')}</div>`;
+    return recCard() + recDoneCard() + search + `<div class="ck">${sameAsGap()}${where.html}${CHECK_ORDER.map(sec).join('')}</div>` + allTx();
   }
   // from the day-by-day check against the bank file: what's only in YNABB, only at the bank, or a different amount
   function recWhere(skip) {
@@ -1706,17 +1729,39 @@
   }
   const catLabel = (t) => (t.transfer ? `Transfer ${t.amt < 0 ? 'to' : 'from'} ${acctName(t.transfer)}` : t.splits && t.splits.length ? `Split: ${t.splits.map((p) => (p.cat ? catName(p.cat) : 'Uncategorized')).join(', ')}` : t.cat === INCOME ? 'Ready to Assign' : t.cat ? catName(t.cat) : '');
   // past transactions, to see with your own eyes what a shop was called and categorised as before
-  function pastList(list, more) {
+  function pastList(list, more, extra) {
     if (!list.length) return '<p class="ck-past-none">Nothing found.</p>';
-    return list.map((x) => `<div class="ck-past-r"><span class="ck-p">${esc(x.payee || tidyPayee(x.bank) || 'No payee')}</span><b class="${x.amt > 0 ? 'pos' : ''}">${txAmt(x.amt)}</b>
-      <span class="ck-c${catLabel(x) ? '' : ' none'}">${esc(catLabel(x) || 'Uncategorized')} · ${esc(dateLabel(x.date))}</span>${x.bank ? `<small class="mono">${esc(x.bank)}</small>` : ''}</div>`).join('') + (more ? `<p class="ck-past-none">${more}</p>` : '');
+    return list.map((x) => `<div class="ck-past-r"><button class="ck-past-b" data-action="chk-open" data-id="${x.id}"><span class="ck-p">${esc(x.payee || tidyPayee(x.bank) || 'No payee')}</span><b class="${x.amt > 0 ? 'pos' : ''}">${txAmt(x.amt)}</b>
+      <span class="ck-c${catLabel(x) ? '' : ' none'}">${esc(catLabel(x) || 'Uncategorized')} · ${esc(dateLabel(x.date))} · ${esc(acctName(x.acct))}</span>${x.bank ? `<small class="mono">${esc(x.bank)}</small>` : ''}</button>${extra ? extra(x) : ''}</div>`).join('') + (more ? `<p class="ck-past-none">${more}</p>` : '');
   }
-  const pastTx = () => { const w = new Set(recWaiting().map((x) => x.id)); return D.tx.filter((x) => !w.has(x.id)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)); };
+  const pastTx = () => D.tx.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.ts || 0) - (a.ts || 0)));
   function pastSearch() {
-    const words = fold(UI.ckQ).split(' ').filter(Boolean);
+    const words = (UI.ckQ || '').trim().toLowerCase().split(/\s+/).map((w) => w.replace(/^\$/, '').replace(/,/g, '')).filter(Boolean);
     if (!words.length) return '';
-    const hits = pastTx().filter((x) => { const h = fold(`${x.payee} ${x.bank} ${x.memo}`); return words.every((w) => h.includes(w)); });
+    const hits = pastTx().filter((x) => { const h = `${txSearchText(x)} ${fold(`${x.payee} ${x.bank} ${x.memo}`)}`; return words.every((w) => h.includes(w)); });
     return `<div class="ck-past">${pastList(hits.slice(0, 10), hits.length > 10 ? `Showing the latest 10 of ${hits.length}.` : '')}</div>`;
+  }
+  // the bank line in the account being reconciled that a typed entry of the same amount could be, however far apart the dates
+  function bankLineFor(t) {
+    if (t.ik || t.pair || t.cleared === 'r') return null;
+    return D.tx.filter((b) => b.id !== t.id && b.acct === UI.rec.acct && b.ik && !b.match && !b.pair && b.cleared !== 'r' && b.amt === t.amt)
+      .sort((a, b) => gapDays(a.date, t.date) - gapDays(b.date, t.date))[0] || null;
+  }
+  // when it's out, anything for exactly that amount (any account, typed or from the bank) is the first suspect
+  function sameAsGap() {
+    const gap = Math.abs(recState().diff);
+    if (!gap) return '';
+    const list = pastTx().filter((t) => Math.abs(t.amt) === gap && t.cleared !== 'r').sort((a, b) => (a.ik ? 1 : 0) - (b.ik ? 1 : 0)).slice(0, 6);
+    if (!list.length) return '';
+    const match = (t) => { const b = bankLineFor(t); return b ? `<div class="ck-past-m"><span>Bank: ${esc(dateLabel(b.date))} · ${esc(b.bank || b.payee || '')}</span><button class="btn sm primary" data-action="gap-match" data-id="${t.id}">${ICON.tick} Match</button></div>` : ''; };
+    return `<section class="ck-sec"><header class="ck-h"><b>Same Amount as the Gap</b><span class="ck-n">${list.length}</span></header><div class="ck-past gap">${pastList(list, '', match)}</div></section>`;
+  }
+  // every transaction, at the foot of the reconcile page, for a squiz without leaving it
+  function allTx() {
+    const btn = `<button class="btn ck-allbtn" data-action="ck-all-tx" aria-expanded="${!!UI.ckAll}">${UI.ckAll ? 'Hide' : 'Show'} all transactions ${UI.ckAll ? '&#9650;' : '&#9660;'}</button>`;
+    if (!UI.ckAll) return btn;
+    const list = pastTx().filter((t) => !isTrack(t.acct)), n = UI.ckAll;
+    return `${btn}<div class="ck-past all">${pastList(list.slice(0, n))}</div>${list.length > n ? `<div class="row-btns center"><button class="btn sm" data-action="ck-all-more">Show more (${list.length - n} left)</button></div>` : ''}`;
   }
   function chkRow(t) {
     const [k, line] = checkOf(t);
@@ -4304,6 +4349,9 @@
     'dbl-merge': (el) => { const x = xferPair(D.txById[el.dataset.a], D.txById[el.dataset.b]); return x ? mergeXfer(x[0], x[1]) : mergePair(el.dataset.a, el.dataset.b); },
     'dbl-not': (el) => notDouble(el.dataset.a, el.dataset.b),
     'chk-open': (el) => openTx(D.txById[el.dataset.id]),
+    'ck-all-tx': () => { UI.ckAll = UI.ckAll ? 0 : 30; render(); },
+    'ck-all-more': () => { UI.ckAll += 50; render(); },
+    'gap-match': (el) => { const t = D.txById[el.dataset.id], b = t && UI.rec && bankLineFor(t); if (b) recFix([{ kind: 'same', ts: [t], bs: [b] }]); },
     'chk-pair-ok': async (el) => {
       const ids = [el.dataset.a, el.dataset.b], rec = UI.rec;
       S.newStep(); await approve(ids); S.newStep(); render();

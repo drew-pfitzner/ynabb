@@ -431,10 +431,16 @@ button.pill:hover { box-shadow: inset 0 0 0 2px var(--accent); }
 .ck-findlink { display: flex; align-items: center; gap: 6px; margin: -4px 2px 12px auto; font-size: 13px; color: var(--muted); }
 .ck-findlink svg { width: 14px; height: 14px; }
 .ck-past { margin: -6px 0 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px; }
-.ck-past-r { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.ck-past-r { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 .ck-past-r:last-of-type { border-bottom: 0; }
-.ck-past-r .ck-c, .ck-past-r small { grid-column: 1 / -1; }
 .ck-past-r small { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+.ck-past-b { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.ck-past-b > b { text-align: right; }
+.ck-past-b .ck-c, .ck-past-b small { grid-column: 1 / -1; }
+.ck-past-m { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.ck-past-m span { min-width: 0; overflow-wrap: anywhere; }
+.ck-past.gap, .ck-past.all { margin: 0 0 16px; }
+.ck-allbtn { display: block; margin: 8px auto 12px; }
 .ck-past-none { margin: 8px 0; font-size: 13px; color: var(--muted); }
 
 .ck-h { display: flex; align-items: center; gap: 8px; margin: 0 2px 6px; }
