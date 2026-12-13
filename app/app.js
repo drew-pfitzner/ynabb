@@ -101,6 +101,7 @@
   const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'));
 
   const ICON = {
+    split: '<svg viewBox="0 0 20 20" role="img" aria-label="Part of a split"><path d="M10 17v-5L5 7M10 12l5-5M5 11V7h4M15 11V7h-4" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     trash: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 6h11M8 6V4.5h4V6M6 6l.7 10h6.6L14 6M8.7 8.5v5M11.3 8.5v5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     unlink: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 9.5l-1.8 1.8a2.8 2.8 0 004 4L11 13.5M13 10.5l1.8-1.8a2.8 2.8 0 00-4-4L9 6.5M4 4l2 2M16 16l-2-2M12 3v2M3 12h2" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>',
     tick: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10.5l3.5 3.5 7.5-8" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
@@ -1292,6 +1293,15 @@
     if (!t.cat && !(t.splits && t.splits.length) && !t.transfer) parts.push('uncategorized');
     return parts.filter(Boolean).join(' ').toLowerCase();
   }
+  // looking at one category (or a group), a split counts for only its share of that, as the budget's Spent does
+  function catShare(t) {
+    const c = UI.f.cat;
+    if (UI.only || !c || c === '_none' || !(t.splits && t.splits.length)) return null;
+    const set = new Set([c].concat(c === INCOME ? [] : E.descendants(D.tree, c)));
+    const parts = t.splits.filter((p) => set.has(p.cat)), amt = parts.reduce((n, p) => n + p.amt, 0);
+    return amt === t.amt ? null : { amt, cats: [...new Set(parts.map((p) => p.cat))] };
+  }
+  const shownAmt = (t) => { const s = catShare(t); return s ? s.amt : t.amt; };
   function filteredTx() {
     // possible doubles sit next to each other: same amounts together, newest first
     if (UI.only) { const ids = new Set(UI.only); return D.tx.filter((t) => ids.has(t.id)).sort(UI.onlyWhat === 'double' ? (a, b) => a.amt - b.amt || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0) : txSorter()); }
@@ -1330,7 +1340,7 @@
       acct: (t) => acctName(t.acct).toLowerCase(),
       bank: (t) => (t.bank || '').toLowerCase(),
       memo: (t) => (t.memo || '').toLowerCase(),
-      amt: (t) => t.amt,
+      amt: shownAmt,
     }[k];
     if (!val) return byDate;
     return (a, b) => {
@@ -2305,7 +2315,7 @@
   function viewTx() {
     if (UI.rec && D.accounts[UI.rec.acct]) return recView();
     const list = filteredTx();
-    const total = list.reduce((s, t) => s + t.amt, 0);
+    const total = list.reduce((s, t) => s + shownAmt(t), 0);
     const f = UI.f;
     const activeFilters = Object.values(f).filter(Boolean).length;
     const review = f.status === 'review';
@@ -2392,6 +2402,8 @@
   // a split counts while any part of it has no category, the same as the budget page's count
   const isUncat = (t) => (t.splits && t.splits.length ? t.splits.some((p) => !p.cat) : !t.cat) && !(t.transfer && !trkXfer(t)) && !isTrack(t.acct);
   function txCatLabel(t) {
+    const share = catShare(t);
+    if (share) return `<span class="tcat">Split: ${share.cats.map((c) => esc(c === INCOME ? 'Ready to Assign' : catName(c))).join(', ')}</span>`;
     if (t.transfer) {
       const x = `${isDebt(t.transfer) && t.amt < 0 ? 'Payment to' : isDebt(t.acct) && t.amt > 0 ? 'Payment from' : t.amt < 0 ? 'Transfer to' : 'Transfer from'} ${esc(acctName(t.transfer))}`;
       return trkXfer(t) ? `<span class="tcat ${t.cat ? 'xfer' : 'none'}">${x} · ${t.cat ? esc(catName(t.cat)) : 'Uncategorized'}</span>` : `<span class="tcat xfer">${x}</span>`;
@@ -2573,6 +2585,7 @@
   function txRow(t) {
     if (UI.editTx === t.id && !isPhone()) return txEditRow(t);
     const cl = t.cleared === 'r' ? `<span class="clr r" title="Reconciled">${ICON.lock}</span>` : `<button class="clr ${t.cleared === 'c' ? 'c' : 'u'}" data-action="toggle-clear" data-id="${t.id}" aria-label="${t.cleared === 'c' ? 'Cleared. Mark as not cleared' : 'Not cleared. Mark as cleared'}" title="${t.cleared === 'c' ? 'Cleared by the bank' : 'Not yet cleared'}">C</button>`;
+    const share = catShare(t), amt = share ? share.amt : t.amt;
     return `<div class="txr${UI.peekTx === t.id ? ' open' : ''}${t.match ? ' matched' : t.approved === false ? ' review' : ''}${isUncat(t) ? ' nocat' : ''}${REC_FLAGS[t.id] ? ' rflagged' : ''}${UI.sel === t.id || (UI.multi || []).includes(t.id) ? ' selected' : ''}${UI.delAsk === t.id && UI.editTx !== t.id ? ' del-ask' : ''}" role="listitem" data-row="${t.id}">
       <div class="t-side">${t.match ? `<button class="ic ic-match" data-action="${isPhone() ? 'approve' : 'open-tx'}" data-id="${t.id}" title="${isPhone() ? 'Approve' : t.match.kind === 'update' ? 'Bank description updated. Click to compare and approve' : 'Matched to a bank line. Click to compare and approve'}" aria-label="${t.match.kind === 'update' ? 'Updated' : 'Matched'}">${t.match.kind === 'update' ? ICON.redo : ICON.link}</button>` : t.approved === false ? `<button class="ic ic-approve" data-action="approve" data-id="${t.id}" title="Approve" aria-label="Approve">${ICON.tick}</button>` : ''}</div>
       <button class="tx-main" data-action="${isPhone() ? (UI.pick ? 'pick-tx' : 'tx-peek') : 'sel-tx'}" data-id="${t.id}" title="Click again or press Enter to edit">
@@ -2582,7 +2595,7 @@
         <span class="t-ac" title="${esc(acctName(t.acct))}">${esc(acctName(t.acct))}</span>
         <span class="t-desc" title="${esc([t.memo, t.bank].filter(Boolean).join(' · '))}">${t.memo ? `<i class="d-memo">${esc(t.memo)}</i>` : ''}${t.memo && t.bank ? '<span class="d-sep"> · </span>' : ''}${t.bank ? `<span class="d-bank">${esc(t.bank)}</span>` : ''}${checkOf(t) ? `<span class="d-mnote">${esc(checkOf(t)[1])}</span>` : ''}</span>
         ${checkOf(t) ? `<span class="t-chk c-${checkOf(t)[0]}">${esc(checkOf(t)[1])}</span>` : ''}
-        <span class="t-amt ${t.amt > 0 ? 'pos' : ''}${REC_FLAGS[t.id] ? ' flagamt' : ''}"${REC_FLAGS[t.id] ? ` title="${esc(REC_FLAGS[t.id].map(([sh, lo]) => sh + ' ' + lo).join('\n'))}"` : ''}${twinIds(t.id) ? ` data-action="show-twins" data-ids="${twinIds(t.id)}"` : ''}>${txAmt(t.amt)}</span>
+        <span class="t-amt ${amt > 0 ? 'pos' : ''}${share ? ' part' : ''}${REC_FLAGS[t.id] ? ' flagamt' : ''}"${REC_FLAGS[t.id] ? ` title="${esc(REC_FLAGS[t.id].map(([sh, lo]) => sh + ' ' + lo).join('\n'))}"` : ''}${share ? ' title="This category\'s share of a split"' : ''}${twinIds(t.id) ? ` data-action="show-twins" data-ids="${twinIds(t.id)}"` : ''}>${share ? ICON.split : ''}${txAmt(amt)}</span>
       </button>
       <div class="t-clr">${cl}</div>
       <button class="tx-pen" data-action="open-tx" data-id="${t.id}" aria-label="Edit this transaction" title="Edit"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M13.6 3.6l2.8 2.8L7.2 15.6 3.8 16.2l.6-3.4 9.2-9.2z" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round"/><path d="M11.8 5.4l2.8 2.8" stroke="currentColor" stroke-width="1.6"/></svg></button>
