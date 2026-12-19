@@ -31,6 +31,7 @@ How this works: ask Claude to "add X to the todo list", or edit this file. When 
 
 ## Done
 
+- 2026-12-20: **Site down with a 502 after the A6 restarted (Drew).** Tailscale restarted after the app and left it unreachable from 18 to 20 Dec. Auto-deploy now spots this every 2 minutes and restarts the app.
 - 2026-12-14: **Full amount of a split (Dani).** Tapping a split in a category's list also shows the full receipt amount.
 - 2026-12-14: **What was spent in a category (Dani).** The Spent figure now looks tappable, and a category's list shows only its share of a split, with a split icon.
 - 2026-12-14: **Pending charges and missing bank lines in reconcile (Dani).** A pending charge that has gone through shows and joins as **Gone Through**, keeping your name, category, note and receipt. Missing bank lines show a **Possible match**, with the bank's date or yours. Lines new from the bank sit under **At the Bank, Not in YNABB Yet** with **Add All**, and are added by themselves when that explains the gap. A later import doesn't add them a second time.

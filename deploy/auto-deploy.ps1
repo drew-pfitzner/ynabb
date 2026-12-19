@@ -23,6 +23,23 @@ function WriteStatus($ok, $version, $note, $failed, $backupFailed = $null) {
 }
 function Short($sha) { $sha.Substring(0, 7) }
 
+# Self-heal: the app shares the tailscale container's network. If tailscale restarts after the app has started
+# (it did after a reboot on 18 Dec 2026), the app is left on tailscale's old, dead network: it still looks healthy
+# from the inside, but Funnel can't reach it and every visitor gets a 502. Check from tailscale's side and,
+# if the app answers inside but not from tailscale's side, restart the app so it joins the live network.
+$appUp = (docker inspect -f '{{.State.Running}}' ynabb-app 2>$null) -eq 'true'
+$tsUp = (docker inspect -f '{{.State.Running}}' ynabb-tailscale 2>$null) -eq 'true'
+if ($appUp -and $tsUp) {
+  docker exec ynabb-tailscale wget -qO- -T 5 http://127.0.0.1:8080/api/health *>$null
+  $reachable = $LASTEXITCODE -eq 0
+  docker exec ynabb-app wget -qO- -T 5 http://127.0.0.1:8080/api/health *>$null
+  $selfOk = $LASTEXITCODE -eq 0
+  if ($selfOk -and -not $reachable) {
+    Log 'self-heal: the app is running but tailscale cannot reach it (502 for visitors). Restarting ynabb-app.'
+    docker restart ynabb-app 2>&1 | ForEach-Object { Log "  $_" }
+  }
+}
+
 git fetch -q origin $Branch 2>$null
 if ($LASTEXITCODE -ne 0) { exit 0 } # offline: try again next time
 $old = (git rev-parse HEAD).Trim()
