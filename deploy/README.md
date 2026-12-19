@@ -63,6 +63,8 @@ It runs as `drewp` while signed in, which the A6 always is (auto-login).
 
 These containers use the same recovery chain as FarmOS (`restart: unless-stopped`, Docker Desktop starts on sign-in, Windows auto-login, BIOS restore on AC power). They come back by themselves.
 
+One catch: if the Tailscale container restarts after the app has started, the app is left on Tailscale's old network. It still says healthy, but visitors get a 502. Auto-deploy checks for this every 2 minutes and restarts `ynabb-app` when it happens (`self-heal` in `deploy.log`). By hand: `docker restart ynabb-app`.
+
 ## Backups
 
 Built into the server (`server/backup.js`). Nothing to schedule in Windows.
